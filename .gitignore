@@ -1,0 +1,60 @@
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies & Caches
+node_modules/
+.vite/
+.cache/
+*.tsbuildinfo
+
+# Frontend Build Outputs
+dist/
+dist-ssr/
+coverage/
+
+# Environment & Local Secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Tauri & Rust Build Artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/WixTools/
+*.rs.bk
+*.pdb
+
+# Test & E2E Outputs
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# macOS OS Files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows OS Files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Editors & IDEs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*~

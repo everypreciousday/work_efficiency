@@ -1,0 +1,9 @@
+# Rust / Cargo build artifacts
+/target
+
+# Tauri auto-generated schemas
+/gen/schemas
+
+# Windows debug symbols & MSI tooling cache
+*.pdb
+/WixTools
