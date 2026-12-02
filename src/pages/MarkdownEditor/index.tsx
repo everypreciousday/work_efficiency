@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import PageHeader from "../../components/PageHeader";
 import { ModalDialog } from "../../components/ModalDialog";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { getModKeyLabel, isModKeyPressed } from "../../lib/platform";
 import {
   getMarkdownData,
@@ -78,9 +79,11 @@ export default function MarkdownEditor() {
   const [isDirty, setIsDirty] = useState(false);
   const loadedFileIdRef = useRef<string | null>(null);
 
-  // New folder modal
+  // Modals
   const [isNewFolderModalOpen, setIsNewFolderModalOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
+  const [deletingFolder, setDeletingFolder] = useState<MarkdownFolder | null>(null);
+  const [deletingFile, setDeletingFile] = useState<MarkdownFile | null>(null);
 
   useEffect(() => {
     getMarkdownData().then((loaded) => {
@@ -227,14 +230,13 @@ export default function MarkdownEditor() {
     toast.success(`"${trimmed}" 폴더가 생성되었습니다.`);
   };
 
-  const handleDeleteFolder = async (folder: MarkdownFolder) => {
-    if (
-      !window.confirm(
-        `"${folder.name}" 폴더를 삭제하시겠습니까? 폴더 안의 모든 문서도 함께 삭제됩니다.`,
-      )
-    ) {
-      return;
-    }
+  const handleDeleteFolder = (folder: MarkdownFolder) => {
+    setDeletingFolder(folder);
+  };
+
+  const confirmDeleteFolder = async () => {
+    if (!deletingFolder) return;
+    const folder = deletingFolder;
     const nextFolders = data.folders.filter((f) => f.id !== folder.id);
     const nextFiles = data.files.filter((f) => f.folderId !== folder.id);
     await persistData({ folders: nextFolders, files: nextFiles });
@@ -246,6 +248,7 @@ export default function MarkdownEditor() {
         { replace: true },
       );
     }
+    toast.success(`"${folder.name}" 폴더가 삭제되었습니다.`);
   };
 
   const handleCreateFile = async () => {
@@ -269,10 +272,13 @@ export default function MarkdownEditor() {
     openFile(newFile, "edit");
   };
 
-  const handleDeleteFile = async (file: MarkdownFile) => {
-    if (!window.confirm(`"${file.title || "Untitled"}" 문서를 삭제하시겠습니까?`)) {
-      return;
-    }
+  const handleDeleteFile = (file: MarkdownFile) => {
+    setDeletingFile(file);
+  };
+
+  const confirmDeleteFile = async () => {
+    if (!deletingFile) return;
+    const file = deletingFile;
     const nextFiles = data.files.filter((f) => f.id !== file.id);
     await persistData({ ...data, files: nextFiles });
     if (selectedFileId === file.id) {
@@ -281,6 +287,7 @@ export default function MarkdownEditor() {
         { replace: true },
       );
     }
+    toast.success(`"${file.title || "Untitled"}" 문서가 삭제되었습니다.`);
   };
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -685,6 +692,40 @@ export default function MarkdownEditor() {
           className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#11131c] dark:text-slate-100"
         />
       </ModalDialog>
+
+      {/* Delete Folder Confirmation */}
+      <ConfirmDialog
+        open={Boolean(deletingFolder)}
+        title="폴더 삭제"
+        description={
+          deletingFolder
+            ? `"${deletingFolder.name}" 폴더를 삭제하시겠습니까? 폴더 안의 모든 문서도 함께 삭제됩니다.`
+            : ""
+        }
+        confirmLabel="삭제"
+        destructive
+        onConfirm={() => {
+          void confirmDeleteFolder();
+        }}
+        onCancel={() => setDeletingFolder(null)}
+      />
+
+      {/* Delete File Confirmation */}
+      <ConfirmDialog
+        open={Boolean(deletingFile)}
+        title="문서 삭제"
+        description={
+          deletingFile
+            ? `"${deletingFile.title || "Untitled"}" 문서를 삭제하시겠습니까?`
+            : ""
+        }
+        confirmLabel="삭제"
+        destructive
+        onConfirm={() => {
+          void confirmDeleteFile();
+        }}
+        onCancel={() => setDeletingFile(null)}
+      />
     </div>
   );
 }

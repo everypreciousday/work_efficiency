@@ -54,6 +54,7 @@ import {
 import { useTheme } from "../lib/theme";
 import { getModKeyLabel, isModKeyPressed, isTauriRuntime } from "../lib/platform";
 import { ModalDialog } from "../components/ModalDialog";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 
 interface SavedWorkspaceState {
   categories: WorkspaceCategory[];
@@ -293,6 +294,8 @@ export default function Dashboard() {
 
   const [renamingCategory, setRenamingCategory] = useState<WorkspaceCategory | null>(null);
   const [renameCategoryName, setRenameCategoryName] = useState("");
+  const [deletingCategory, setDeletingCategory] = useState<WorkspaceCategory | null>(null);
+  const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
   const [addPluginTargetCategoryId, setAddPluginTargetCategoryId] = useState<
     string | null
@@ -414,11 +417,18 @@ export default function Dashboard() {
   };
 
   const handleDeleteCategory = (cat: WorkspaceCategory) => {
-    if (!window.confirm(`"${cat.name}" 카테고리를 삭제하시겠습니까?`)) return;
-    setCategories((prev) => prev.filter((c) => c.id !== cat.id));
-    if (selectedCategoryId === cat.id) {
+    setDeletingCategory(cat);
+  };
+
+  const confirmDeleteCategory = () => {
+    if (!deletingCategory) return;
+    const target = deletingCategory;
+    setCategories((prev) => prev.filter((c) => c.id !== target.id));
+    setCollapsedIds((prev) => prev.filter((id) => id !== target.id));
+    if (selectedCategoryId === target.id) {
       setSelectedCategoryId("all");
     }
+    toast.success(`"${target.name}" 카테고리가 삭제되었습니다.`);
   };
 
   const handleAddPluginToCategory = (categoryId: string, pluginId: string) => {
@@ -443,11 +453,10 @@ export default function Dashboard() {
   };
 
   const handleResetWorkspace = () => {
-    if (
-      !window.confirm("워크스페이스 구성을 기본 레이아웃으로 초기화하시겠습니까?")
-    ) {
-      return;
-    }
+    setIsResetConfirmOpen(true);
+  };
+
+  const confirmResetWorkspace = () => {
     setCategories(DEFAULT_WORKSPACE_CATEGORIES);
     setCollapsedIds([]);
     setSelectedCategoryId("all");
@@ -696,30 +705,45 @@ export default function Dashboard() {
             {categories.map((cat) => {
               const isSelected = selectedCategoryId === cat.id;
               return (
-                <button
+                <div
                   key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedCategoryId(cat.id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition-colors ${
+                  className={`group flex w-full items-center gap-1 rounded-xl transition-colors ${
                     isSelected
                       ? "bg-blue-50 font-semibold text-blue-600 dark:bg-blue-500/15 dark:text-blue-400"
                       : "font-medium text-slate-600 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-slate-800/70"
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <Folder className="h-4 w-4 shrink-0 opacity-75" />
-                    <span className="truncate">{cat.name}</span>
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                      isSelected
-                        ? "bg-blue-100 text-blue-700 dark:bg-blue-500/25 dark:text-blue-300"
-                        : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryId(cat.id)}
+                    className="flex min-w-0 flex-1 items-center justify-between px-3 py-2 text-left text-sm"
                   >
-                    {cat.pluginIds.length}
-                  </span>
-                </button>
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Folder className="h-4 w-4 shrink-0 opacity-75" />
+                      <span className="truncate">{cat.name}</span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        isSelected
+                          ? "bg-blue-100 text-blue-700 dark:bg-blue-500/25 dark:text-blue-300"
+                          : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                      }`}
+                    >
+                      {cat.pluginIds.length}
+                    </span>
+                  </button>
+                  {isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCategory(cat)}
+                      aria-label={`${cat.name} 삭제`}
+                      title={`${cat.name} 삭제`}
+                      className="mr-1.5 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-500/15"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </nav>
@@ -1095,6 +1119,32 @@ export default function Dashboard() {
           })}
         </div>
       </ModalDialog>
+
+      {/* Delete Category Confirmation */}
+      <ConfirmDialog
+        open={Boolean(deletingCategory)}
+        title="카테고리 삭제"
+        description={
+          deletingCategory
+            ? `"${deletingCategory.name}" 카테고리를 삭제하시겠습니까? (카테고리에 배치된 플러그인은 삭제되지 않으며, 편집 모드에서 다시 추가할 수 있습니다.)`
+            : ""
+        }
+        confirmLabel="삭제"
+        destructive
+        onConfirm={confirmDeleteCategory}
+        onCancel={() => setDeletingCategory(null)}
+      />
+
+      {/* Reset Workspace Confirmation */}
+      <ConfirmDialog
+        open={isResetConfirmOpen}
+        title="워크스페이스 초기화"
+        description="워크스페이스 카테고리와 플러그인 배치를 기본 구성으로 초기화하시겠습니까?"
+        confirmLabel="초기화"
+        destructive
+        onConfirm={confirmResetWorkspace}
+        onCancel={() => setIsResetConfirmOpen(false)}
+      />
     </div>
   );
 }
