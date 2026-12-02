@@ -4,6 +4,28 @@ import Dashboard from "./pages/Dashboard";
 import { ALL_PLUGINS } from "./lib/pluginRegistry";
 import { ThemeProvider } from "./lib/theme";
 import { GlobalErrorBoundary } from "./components/GlobalErrorBoundary";
+import { useMouseNavigation } from "./hooks/useMouseNavigation";
+
+function AppRoutes() {
+  useMouseNavigation();
+
+  return (
+    <Routes>
+      <Route path="/" element={<Dashboard />} />
+      {ALL_PLUGINS.map((plugin) => {
+        const PluginComponent = plugin.component;
+        return (
+          <Route
+            key={plugin.id}
+            path={plugin.path}
+            element={<PluginComponent />}
+          />
+        );
+      })}
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
 
 export function App() {
   return (
@@ -18,20 +40,7 @@ export function App() {
                   "!border !border-slate-200 !bg-white !text-slate-900 dark:!border-slate-800 dark:!bg-[#1a1d27] dark:!text-slate-100",
               }}
             />
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              {ALL_PLUGINS.map((plugin) => {
-                const PluginComponent = plugin.component;
-                return (
-                  <Route
-                    key={plugin.id}
-                    path={plugin.path}
-                    element={<PluginComponent />}
-                  />
-                );
-              })}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <AppRoutes />
           </GlobalErrorBoundary>
         </div>
       </Router>

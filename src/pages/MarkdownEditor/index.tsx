@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -29,6 +30,11 @@ import {
 
 type ViewMode = "preview" | "edit" | "split";
 
+interface MarkdownNavState {
+  fromMarkdownList?: boolean;
+  initialViewMode?: ViewMode;
+}
+
 function formatUpdatedAt(timestamp: number): string {
   return new Intl.DateTimeFormat("ko-KR", {
     year: "numeric",
@@ -40,10 +46,29 @@ function formatUpdatedAt(timestamp: number): string {
 }
 
 export default function MarkdownEditor() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const [data, setData] = useState<MarkdownData>({ folders: [], files: [] });
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [isLoaded, setIsLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+
+  // Derive active folder & document from URL query params so browser/mouse Back & Forward
+  // smoothly step: Document -> Document List -> Top Page (Workspace Dashboard).
+  const urlFolderId = searchParams.get("folder");
+  const selectedFileId = searchParams.get("file");
+
+  const selectedFolderId = useMemo(() => {
+    if (urlFolderId && data.folders.some((f) => f.id === urlFolderId)) {
+      return urlFolderId;
+    }
+    if (selectedFileId) {
+      const file = data.files.find((f) => f.id === selectedFileId);
+      if (file) return file.folderId;
+    }
+    return data.folders[0]?.id ?? null;
+  }, [urlFolderId, selectedFileId, data.folders, data.files]);
 
   // Editor state
   const [viewMode, setViewMode] = useState<ViewMode>("preview");
@@ -51,6 +76,7 @@ export default function MarkdownEditor() {
   const [editContent, setEditContent] = useState("");
   const [editFolderId, setEditFolderId] = useState("");
   const [isDirty, setIsDirty] = useState(false);
+  const loadedFileIdRef = useRef<string | null>(null);
 
   // New folder modal
   const [isNewFolderModalOpen, setIsNewFolderModalOpen] = useState(false);
@@ -59,43 +85,96 @@ export default function MarkdownEditor() {
   useEffect(() => {
     getMarkdownData().then((loaded) => {
       setData(loaded);
-      if (loaded.folders.length > 0) {
-        setSelectedFolderId(loaded.folders[0].id);
-      }
+      setIsLoaded(true);
     });
   }, []);
+
+  // Hydrate editor fields whenever the URL-selected file changes (including Back/Forward navigation)
+  useEffect(() => {
+    if (!selectedFileId) {
+      loadedFileIdRef.current = null;
+      return;
+    }
+    if (!isLoaded) return;
+
+    const file = data.files.find((f) => f.id === selectedFileId);
+    if (!file) {
+      // Stale/deleted file ID in history — replace back to list cleanly
+      loadedFileIdRef.current = null;
+      setSearchParams(
+        selectedFolderId ? { folder: selectedFolderId } : {},
+        { replace: true },
+      );
+      return;
+    }
+
+    if (loadedFileIdRef.current !== selectedFileId) {
+      const navState = (location.state as MarkdownNavState | null) ?? null;
+      setEditTitle(file.title);
+      setEditContent(file.content);
+      setEditFolderId(file.folderId);
+      setIsDirty(false);
+      setViewMode(navState?.initialViewMode ?? "preview");
+      loadedFileIdRef.current = selectedFileId;
+    }
+  }, [selectedFileId, isLoaded, data.files, location.state, selectedFolderId, setSearchParams]);
 
   const persistData = useCallback(async (nextData: MarkdownData) => {
     setData(nextData);
     await saveMarkdownData(nextData);
   }, []);
 
-  const handleSelectFile = useCallback((file: MarkdownFile) => {
-    setSelectedFileId(file.id);
-    setSelectedFolderId(file.folderId);
-    setEditTitle(file.title);
-    setEditContent(file.content);
-    setEditFolderId(file.folderId);
-    setIsDirty(false);
-    setViewMode("preview");
-  }, []);
+  const openFile = useCallback(
+    (file: MarkdownFile, initialViewMode: ViewMode = "preview") => {
+      const params = new URLSearchParams();
+      params.set("folder", file.folderId);
+      params.set("file", file.id);
+
+      const navState: MarkdownNavState = {
+        fromMarkdownList: !selectedFileId,
+        initialViewMode,
+      };
+      navigate(
+        { pathname: location.pathname, search: `?${params.toString()}` },
+        { replace: false, state: navState },
+      );
+    },
+    [navigate, location.pathname, selectedFileId],
+  );
+
+  const returnToList = useCallback(() => {
+    const navState = (location.state as MarkdownNavState | null) ?? null;
+    if (navState?.fromMarkdownList) {
+      navigate(-1);
+      return;
+    }
+    const nextParams: Record<string, string> = {};
+    if (selectedFolderId) nextParams.folder = selectedFolderId;
+    setSearchParams(nextParams, { replace: true });
+  }, [location.state, navigate, selectedFolderId, setSearchParams]);
 
   const handleSaveFile = useCallback(async () => {
     if (!selectedFileId) return;
     const now = Date.now();
+    const targetFolderId = editFolderId || selectedFolderId || data.folders[0]?.id || "";
     const updatedFiles = data.files.map((f) =>
       f.id === selectedFileId
         ? {
             ...f,
             title: editTitle.trim() || "Untitled",
             content: editContent,
-            folderId: editFolderId || f.folderId,
+            folderId: targetFolderId || f.folderId,
             updatedAt: now,
           }
         : f,
     );
     await persistData({ ...data, files: updatedFiles });
-    setSelectedFolderId(editFolderId || selectedFolderId);
+    if (targetFolderId && targetFolderId !== urlFolderId) {
+      setSearchParams(
+        { folder: targetFolderId, file: selectedFileId },
+        { replace: true, state: location.state },
+      );
+    }
     setIsDirty(false);
     toast.success("문서가 저장되었습니다.");
   }, [
@@ -105,7 +184,10 @@ export default function MarkdownEditor() {
     editContent,
     editFolderId,
     selectedFolderId,
+    urlFolderId,
+    location.state,
     persistData,
+    setSearchParams,
   ]);
 
   // Cross-platform Cmd/Ctrl+S save shortcut
@@ -120,6 +202,17 @@ export default function MarkdownEditor() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedFileId, handleSaveFile]);
 
+  const handleSelectFolder = (folderId: string) => {
+    setSearchQuery("");
+    if (selectedFileId) {
+      // Switching folder from inside a document goes back to that folder's list
+      setSearchParams({ folder: folderId }, { replace: true });
+    } else {
+      // Switching folders inside the list replaces query so a single Mouse Back returns to Top Page
+      setSearchParams({ folder: folderId }, { replace: true });
+    }
+  };
+
   const handleCreateFolder = async () => {
     const trimmed = newFolderName.trim();
     if (!trimmed) return;
@@ -130,8 +223,7 @@ export default function MarkdownEditor() {
     await persistData({ ...data, folders: [...data.folders, newFolder] });
     setNewFolderName("");
     setIsNewFolderModalOpen(false);
-    setSelectedFolderId(newFolder.id);
-    setSelectedFileId(null);
+    setSearchParams({ folder: newFolder.id }, { replace: true });
     toast.success(`"${trimmed}" 폴더가 생성되었습니다.`);
   };
 
@@ -148,8 +240,11 @@ export default function MarkdownEditor() {
     await persistData({ folders: nextFolders, files: nextFiles });
 
     if (selectedFolderId === folder.id) {
-      setSelectedFolderId(nextFolders[0]?.id ?? null);
-      setSelectedFileId(null);
+      const fallbackFolder = nextFolders[0]?.id;
+      setSearchParams(
+        fallbackFolder ? { folder: fallbackFolder } : {},
+        { replace: true },
+      );
     }
   };
 
@@ -171,8 +266,7 @@ export default function MarkdownEditor() {
       updatedAt: now,
     };
     await persistData({ ...data, files: [newFile, ...data.files] });
-    handleSelectFile(newFile);
-    setViewMode("edit");
+    openFile(newFile, "edit");
   };
 
   const handleDeleteFile = async (file: MarkdownFile) => {
@@ -182,7 +276,10 @@ export default function MarkdownEditor() {
     const nextFiles = data.files.filter((f) => f.id !== file.id);
     await persistData({ ...data, files: nextFiles });
     if (selectedFileId === file.id) {
-      setSelectedFileId(null);
+      setSearchParams(
+        selectedFolderId ? { folder: selectedFolderId } : {},
+        { replace: true },
+      );
     }
   };
 
@@ -212,10 +309,25 @@ export default function MarkdownEditor() {
     ? `검색 결과 ("${searchQuery}")`
     : data.folders.find((f) => f.id === selectedFolderId)?.name || "폴더 미선택";
 
+  const breadcrumbs = useMemo(() => {
+    if (!selectedFileId) {
+      return [{ label: "Markdown Editor" }];
+    }
+    return [
+      {
+        label: "Markdown Editor",
+        path: selectedFolderId
+          ? `/plugins/markdown-editor?folder=${encodeURIComponent(selectedFolderId)}`
+          : "/plugins/markdown-editor",
+      },
+      { label: editTitle.trim() || "Untitled" },
+    ];
+  }, [selectedFileId, selectedFolderId, editTitle]);
+
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-900 dark:bg-[#11131c] dark:text-slate-100">
       <PageHeader
-        breadcrumbs={[{ label: "Markdown Editor" }]}
+        breadcrumbs={breadcrumbs}
         rightSlot={
           selectedFileId ? (
             <button
@@ -244,8 +356,14 @@ export default function MarkdownEditor() {
                 placeholder="문서 제목 / 내용 검색..."
                 value={searchQuery}
                 onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  if (e.target.value.trim()) setSelectedFileId(null);
+                  const nextValue = e.target.value;
+                  setSearchQuery(nextValue);
+                  if (nextValue.trim() && selectedFileId) {
+                    setSearchParams(
+                      selectedFolderId ? { folder: selectedFolderId } : {},
+                      { replace: true },
+                    );
+                  }
                 }}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#11131c] dark:text-slate-100"
               />
@@ -282,11 +400,7 @@ export default function MarkdownEditor() {
               return (
                 <div
                   key={folder.id}
-                  onClick={() => {
-                    setSearchQuery("");
-                    setSelectedFolderId(folder.id);
-                    setSelectedFileId(null);
-                  }}
+                  onClick={() => handleSelectFolder(folder.id)}
                   className={`group flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-sm transition-colors ${
                     isSelected
                       ? "bg-blue-50 font-semibold text-blue-600 dark:bg-blue-500/15 dark:text-blue-400"
@@ -360,7 +474,7 @@ export default function MarkdownEditor() {
                       return (
                         <div
                           key={file.id}
-                          onClick={() => handleSelectFile(file)}
+                          onClick={() => openFile(file, "preview")}
                           className="group flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 transition-all hover:border-blue-400/70 hover:shadow-sm dark:border-slate-800 dark:bg-[#1a1d27] dark:hover:border-blue-500/50"
                         >
                           <div className="flex min-w-0 items-start gap-3.5">
@@ -406,8 +520,9 @@ export default function MarkdownEditor() {
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => setSelectedFileId(null)}
+                    onClick={returnToList}
                     aria-label="문서 목록으로 돌아가기"
+                    title="문서 목록으로 돌아가기"
                     className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
                   >
                     <ArrowLeft className="h-4 w-4" />
